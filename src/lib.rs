@@ -1,0 +1,344 @@
+//! Reads the meshes of a Blender file (`.blend`), without Blender.
+//!
+//! A Blender file says how its own structures are laid out (its "DNA"), so one
+//! reader takes the files of many versions: the fields are found by name. What
+//! changed is where a mesh keeps its vertices and faces, in four ways, all
+//! read here: the triangles and quads `MFace` (before 2.63), the structures `MVert`, `MLoop` and `MPoly`, the named layers of
+//! `CustomData`, and the attributes of 5.0 and later.
+//!
+//! Read: the mesh objects, each with its place in the scene (its transform and
+//! that of its parents). Not read: what Blender computes (modifiers, shape
+//! keys, constraints, animation, geometry nodes), and what other files hold
+//! (linked libraries). Curves, texts and the like are not meshes.
+//!
+//! The file may be anything: whatever it says is checked, and what does not
+//! hold together is an error, never a panic.
+
+mod dna;
+mod file;
+mod place;
+
+use std::collections::{HashMap, HashSet};
+
+use dna::View;
+use file::File;
+use place::Matrix;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Error(String);
+
+impl Error {
+    fn new(text: impl Into<String>) -> Self {
+        Self(text.into())
+    }
+}
+
+impl std::fmt::Display for Error {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for Error {}
+
+pub type Result<T> = std::result::Result<T, Error>;
+
+/// A mesh object of the file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Object {
+    pub name: String,
+    pub vertices: usize,
+    pub faces: usize,
+    /// The triangles its faces make.
+    pub triangles: usize,
+    /// How many modifiers it has, none of which is applied.
+    pub modifiers: usize,
+    /// The address of the object, and that of its mesh.
+    at: u64,
+    mesh: u64,
+}
+
+/// A mesh, where it stands in the scene.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Mesh {
+    pub positions: Vec<[f64; 3]>,
+    pub faces: Vec<Vec<u32>>,
+}
+
+pub struct Blend {
+    file: File,
+    objects: Vec<Object>,
+    linked: usize,
+}
+
+const MESH_OBJECT: i64 = 1;
+/// The kinds of the layers of `CustomData` that held the mesh up to 3.x.
+const CD_MVERT: i64 = 0;
+const CD_MPOLY: i64 = 25;
+const CD_MLOOP: i64 = 26;
+
+impl Blend {
+    /// Reads what objects there are, from a file compressed or not.
+    pub fn open(bytes: Vec<u8>) -> Result<Self> {
+        let file = File::open(bytes)?;
+        let mut objects = Vec::new();
+        let mut linked = 0;
+        for at in file.blocks_of(b"OB\0\0") {
+            let object = file.id(at, "Object")?;
+            if object.int("type")? != MESH_OBJECT {
+                continue;
+            }
+            let mesh = object.pointer("data")?;
+            // The mesh of a library is in another file.
+            let Ok(data) = file.id(mesh, "Mesh") else {
+                linked += 1;
+                continue;
+            };
+            let name = object.view("id")?.text("name")?;
+            let [vertices, faces, corners] = counts(&data)?;
+            objects.push(Object {
+                // Its first two letters say its kind.
+                name: name.get(2..).unwrap_or_default().to_string(),
+                vertices,
+                faces,
+                triangles: corners.saturating_sub(faces.saturating_mul(2)),
+                modifiers: list_length(&object, "modifiers")?,
+                at,
+                mesh,
+            });
+        }
+        objects.sort_by(|a, b| a.name.cmp(&b.name));
+        Ok(Self { file, objects, linked })
+    }
+
+    /// The mesh objects, by name.
+    pub fn objects(&self) -> &[Object] {
+        &self.objects
+    }
+
+    /// How many mesh objects are left out, their mesh being in another file.
+    pub fn linked(&self) -> usize {
+        self.linked
+    }
+
+    /// The mesh of one of the [`Self::objects`], in the axes of the scene (Z up).
+    pub fn mesh(&self, object: &Object) -> Result<Mesh> {
+        let place = self.place(object.at, &mut HashSet::new())?;
+        let data = self.file.id(object.mesh, "Mesh")?;
+        let mut mesh = read_mesh(&data)?;
+        for position in &mut mesh.positions {
+            *position = place.point(*position);
+        }
+        // A mirrored object shows its faces turned round.
+        if place.mirrors() {
+            mesh.faces.iter_mut().for_each(|face| face.reverse());
+        }
+        Ok(mesh)
+    }
+
+    /// Where an object stands in the scene, under its parents.
+    fn place(&self, at: u64, seen: &mut HashSet<u64>) -> Result<Matrix> {
+        let object = self.file.id(at, "Object")?;
+        let own = place::own(&object)?;
+        let parent = object.pointer("parent")?;
+        // A parent of another file is not known; a ring of parents has no end.
+        if parent == 0 || !seen.insert(at) || self.file.id(parent, "Object").is_err() {
+            return Ok(own);
+        }
+        Ok(self.place(parent, seen)?.times(&Matrix(object.matrix("parentinv")?)).times(&own))
+    }
+}
+
+/// How many faces `MFace` a mesh of before 2.63 has, which had no others. A
+/// later one may keep some beside its polygons, made from them.
+fn old_faces(mesh: &View) -> Result<usize> {
+    if !mesh.has("totface") || (mesh.has("totpoly") && mesh.int("totpoly")? != 0) || mesh.has("faces_num") {
+        return Ok(0);
+    }
+    usize::try_from(mesh.int("totface")?).map_err(|_| Error::new("a mesh with a negative count"))
+}
+
+/// The triangles and quads `MFace` of a mesh. The fourth vertex of a triangle
+/// is 0, which is never the fourth of a quad.
+fn read_old_faces(mesh: &View, count: usize) -> Result<Vec<Vec<u32>>> {
+    mesh.array(mesh.pointer("mface")?, "MFace", count)?
+        .map(|face| {
+            let face = face?;
+            let mut corners = Vec::new();
+            for name in ["v1", "v2", "v3", "v4"] {
+                corners.push(face.int(name)? as u32);
+            }
+            if corners[3] == 0 {
+                corners.pop();
+            }
+            Ok(corners)
+        })
+        .collect()
+}
+
+/// The vertices, faces and corners a mesh says it has.
+fn counts(mesh: &View) -> Result<[usize; 3]> {
+    let old = old_faces(mesh)?;
+    if old > 0 {
+        let corners = read_old_faces(mesh, old)?.iter().map(Vec::len).sum();
+        let vertices = usize::try_from(mesh.int("totvert")?);
+        return Ok([vertices.map_err(|_| Error::new("a mesh with a negative count"))?, old, corners]);
+    }
+    let mut counts = [0; 3];
+    for (count, names) in
+        counts.iter_mut().zip([["totvert", "verts_num"], ["totpoly", "faces_num"], ["totloop", "corners_num"]])
+    {
+        let name = if mesh.has(names[0]) { names[0] } else { names[1] };
+        // A mesh of before 2.63 without faces.
+        if !mesh.has(name) && name != "verts_num" {
+            continue;
+        }
+        *count = usize::try_from(mesh.int(name)?).map_err(|_| Error::new("a mesh with a negative count"))?;
+    }
+    Ok(counts)
+}
+
+/// How many elements a `ListBase` holds.
+fn list_length(of: &View, name: &str) -> Result<usize> {
+    let mut next = of.view(name)?.pointer("first")?;
+    let mut seen = HashSet::new();
+    while next != 0 && seen.insert(next) {
+        match of.follow_any(next) {
+            // Whatever it is, it begins with the address of the next.
+            Ok(element) => next = element.first_pointer()?,
+            Err(_) => break,
+        }
+    }
+    Ok(seen.len())
+}
+
+fn read_mesh(mesh: &View) -> Result<Mesh> {
+    let [vertices, faces, corners] = counts(mesh)?;
+    let vertex_layers = layers(mesh, "vdata")?;
+    let corner_layers = layers(mesh, "ldata")?;
+    let face_layers = layers(mesh, "pdata")?;
+    let attributes = attributes(mesh)?;
+
+    let positions = if vertices == 0 {
+        Vec::new()
+    } else if let Some(&data) = attributes.get("position").or_else(|| vertex_layers.named.get("position")) {
+        mesh.floats(data, vertices)?
+    } else {
+        let data = legacy(mesh, &vertex_layers, CD_MVERT, "mvert")?;
+        mesh.array(data, "MVert", vertices)?
+            .map(|vertex| vertex.and_then(|vertex| vertex.vector("co")))
+            .collect::<Result<_>>()?
+    };
+
+    let old = old_faces(mesh)?;
+    if old > 0 {
+        let faces = read_old_faces(mesh, old)?;
+        return checked(positions, faces);
+    }
+    let corner_vertices: Vec<u32> = if corners == 0 {
+        Vec::new()
+    } else if let Some(&data) = attributes.get(".corner_vert").or_else(|| corner_layers.named.get(".corner_vert")) {
+        mesh.ints(data, corners)?
+    } else {
+        let data = legacy(mesh, &corner_layers, CD_MLOOP, "mloop")?;
+        mesh.array(data, "MLoop", corners)?.map(|corner| Ok(corner?.int("v")? as u32)).collect::<Result<_>>()?
+    };
+    let offsets = ["poly_offset_indices", "face_offset_indices"].into_iter().find(|name| mesh.has(name));
+    let offsets = offsets.map_or(Ok(0), |name| mesh.pointer(name))?;
+    let ranges: Vec<(usize, usize)> = if faces == 0 {
+        Vec::new()
+    } else if offsets != 0 {
+        let starts: Vec<u32> = mesh.ints(offsets, faces + 1)?;
+        starts.windows(2).map(|pair| (pair[0] as usize, pair[1] as usize)).collect()
+    } else {
+        let data = legacy(mesh, &face_layers, CD_MPOLY, "mpoly")?;
+        mesh.array(data, "MPoly", faces)?
+            .map(|face| {
+                let face = face?;
+                let start = face.int("loopstart")? as u32 as usize;
+                Ok((start, start + face.int("totloop")? as u32 as usize))
+            })
+            .collect::<Result<_>>()?
+    };
+    let faces = ranges
+        .into_iter()
+        .map(|(from, to)| {
+            corner_vertices.get(from..to).map(<[u32]>::to_vec).ok_or_else(|| Error::new("a face out of the mesh"))
+        })
+        .collect::<Result<_>>()?;
+    checked(positions, faces)
+}
+
+fn checked(positions: Vec<[f64; 3]>, faces: Vec<Vec<u32>>) -> Result<Mesh> {
+    if faces.iter().flatten().any(|&vertex| vertex as usize >= positions.len()) {
+        return Err(Error::new("a face with a vertex the mesh has not"));
+    }
+    Ok(Mesh { positions, faces })
+}
+
+#[derive(Default)]
+struct Layers {
+    named: HashMap<String, u64>,
+    /// The first layer of each kind.
+    of_kind: HashMap<i64, u64>,
+}
+
+/// The layers of one of the `CustomData` of a mesh.
+fn layers(mesh: &View, name: &str) -> Result<Layers> {
+    let mut found = Layers::default();
+    if !mesh.has(name) {
+        return Ok(found);
+    }
+    let data = mesh.view(name)?;
+    let (at, count) = (data.pointer("layers")?, data.int("totlayer")?);
+    if at == 0 || count <= 0 {
+        return Ok(found);
+    }
+    for layer in mesh.array(at, "CustomDataLayer", count as usize)? {
+        let layer = layer?;
+        let address = layer.pointer("data")?;
+        if address != 0 {
+            found.named.entry(layer.text("name")?).or_insert(address);
+            found.of_kind.entry(layer.int("type")?).or_insert(address);
+        }
+    }
+    Ok(found)
+}
+
+/// The addresses of the attributes of a mesh of 5.0 or later, by name.
+fn attributes(mesh: &View) -> Result<HashMap<String, u64>> {
+    let mut found = HashMap::new();
+    if !mesh.has("attribute_storage") {
+        return Ok(found);
+    }
+    let storage = mesh.view("attribute_storage")?;
+    let (at, count) = (storage.pointer("dna_attributes")?, storage.int("dna_attributes_num")?);
+    if at == 0 || count <= 0 {
+        return Ok(found);
+    }
+    for attribute in mesh.array(at, "Attribute", count as usize)? {
+        let attribute = attribute?;
+        let (name, data) = (attribute.pointer("name")?, attribute.pointer("data")?);
+        // 0: an array, 1: one value for all. The latter is no way to keep a mesh.
+        if name == 0 || data == 0 || attribute.int("storage_type")? != 0 {
+            continue;
+        }
+        let array = mesh.follow(data, "AttributeArray")?;
+        if array.has("is_single") && array.int("is_single")? != 0 {
+            continue;
+        }
+        found.insert(mesh.text_at(name)?, array.pointer("data")?);
+    }
+    Ok(found)
+}
+
+/// Where a mesh of before 3.5 or 3.6 keeps its vertices, corners or faces.
+fn legacy(mesh: &View, layers: &Layers, kind: i64, field: &str) -> Result<u64> {
+    if let Some(&at) = layers.of_kind.get(&kind) {
+        return Ok(at);
+    }
+    match mesh.has(field).then(|| mesh.pointer(field)).transpose()? {
+        Some(at) if at != 0 => Ok(at),
+        _ => Err(Error::new("a mesh kept in a way that is not known")),
+    }
+}

@@ -1,0 +1,13 @@
+[package]
+name = "openclare-blend"
+description = "Reads the meshes of a Blender file, without Blender"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+# The two ways a Blender file is compressed: gzip up to 2.93, Zstandard since
+# 3.0. Pure Rust, MIT (flate2: or Apache-2.0).
+flate2 = { version = "1.1", default-features = false, features = ["rust_backend"] }
+ruzstd = { version = "0.8", default-features = false, features = ["std"] }

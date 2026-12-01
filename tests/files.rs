@@ -1,0 +1,94 @@
+//! The scene of `make_fixtures.py`, as two Blenders saved it, against what
+//! Blender says of it; then the same files broken in many ways.
+
+use std::path::Path;
+
+use openclare_blend::Blend;
+
+fn data(name: &str) -> Vec<u8> {
+    std::fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data").join(name)).unwrap()
+}
+
+#[test]
+fn the_meshes_stand_where_blender_has_them() {
+    for version in ["4.5", "5.2"] {
+        let blend = Blend::open(data(&format!("scene-{version}.blend"))).unwrap();
+        let expected = String::from_utf8(data(&format!("scene-{version}.txt"))).unwrap();
+        assert_eq!(blend.objects().len(), expected.lines().count());
+        assert_eq!(blend.linked(), 0);
+        for line in expected.lines() {
+            let [name, modifiers, numbers] = line.split('\t').collect::<Vec<_>>().try_into().unwrap();
+            let object = blend.objects().iter().find(|object| object.name == name).unwrap();
+            assert_eq!(object.modifiers, modifiers.parse::<usize>().unwrap(), "{version} {name}");
+            assert_eq!((object.vertices, object.faces, object.triangles), (8, 7, 12));
+            let mesh = blend.mesh(object).unwrap();
+            let numbers = numbers.split(' ').map(|number| number.parse::<f64>().unwrap());
+            for (found, wanted) in mesh.positions.iter().flatten().zip(numbers) {
+                assert!((found - wanted).abs() < 2e-5, "{version} {name}: {found}, not {wanted}");
+            }
+            // Turned outwards, mirrored or not.
+            let volume: f64 = mesh
+                .faces
+                .iter()
+                .flat_map(|face| (2..face.len()).map(move |k| [face[0], face[k - 1], face[k]]))
+                .map(|corners| corners.map(|vertex| mesh.positions[vertex as usize]))
+                .map(|[a, b, c]| {
+                    a[0] * (b[1] * c[2] - b[2] * c[1])
+                        + a[1] * (b[2] * c[0] - b[0] * c[2])
+                        + a[2] * (b[0] * c[1] - b[1] * c[0])
+                })
+                .sum();
+            assert!(volume > 0.0, "{version} {name}: {volume}");
+        }
+    }
+}
+
+#[test]
+fn what_is_not_a_blender_file_is_told() {
+    for bytes in
+        [&b""[..], b"v 0 0 0\n", b"BLENDER", b"BLENDER-V279", b"BLENDER-v405", b"\x28\xb5\x2f\xfd", b"\x1f\x8b\x08"]
+    {
+        assert!(Blend::open(bytes.to_vec()).is_err());
+    }
+}
+
+/// Files cut short and bytes changed: an error or a mesh, never a panic.
+#[test]
+fn a_broken_file_never_panics() {
+    for version in ["4.5", "5.2"] {
+        let mut plain = Vec::new();
+        let packed = data(&format!("scene-{version}.blend"));
+        unpack(&packed, &mut plain);
+        assert!(Blend::open(plain.clone()).is_ok());
+        let mut seed = 1u64;
+        let mut random = |below: usize| {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            (seed >> 33) as usize % below
+        };
+        for round in 0..300 {
+            let mut broken = if round % 10 == 9 { packed.clone() } else { plain.clone() };
+            if round % 3 == 0 {
+                broken.truncate(random(broken.len()));
+            }
+            for _ in 0..1 << (round % 12) {
+                if !broken.is_empty() {
+                    let at = random(broken.len());
+                    broken[at] = random(256) as u8;
+                }
+            }
+            if let Ok(blend) = Blend::open(broken) {
+                for object in blend.objects() {
+                    let _ = blend.mesh(object);
+                }
+            }
+        }
+    }
+}
+
+fn unpack(packed: &[u8], plain: &mut Vec<u8>) {
+    use std::io::Read;
+    let mut rest = packed;
+    while rest.starts_with(&[0x28, 0xb5, 0x2f, 0xfd]) {
+        ruzstd::decoding::StreamingDecoder::new(&mut rest).unwrap().read_to_end(plain).unwrap();
+    }
+}
