@@ -43,6 +43,44 @@ fn the_meshes_stand_where_blender_has_them() {
     }
 }
 
+/// Every face Blender makes is found, its corners in the same turn, and no other.
+#[test]
+fn mirrors_are_applied_as_blender_does() {
+    let blend = Blend::open(data("mirrors.blend")).unwrap();
+    let expected = String::from_utf8(data("mirrors.txt")).unwrap();
+    assert_eq!(blend.objects().len(), expected.lines().count());
+    for line in expected.lines() {
+        let [name, modifiers, vertices, faces] = line.split('\t').collect::<Vec<_>>().try_into().unwrap();
+        let object = blend.objects().iter().find(|object| object.name == name).unwrap();
+        assert_eq!(object.modifiers, modifiers.parse::<usize>().unwrap(), "{name}");
+        let mesh = blend.mesh(object).unwrap();
+        assert_eq!(mesh.positions.len(), vertices.parse::<usize>().unwrap(), "{name}");
+        assert_eq!((object.vertices, object.faces), (mesh.positions.len(), mesh.faces.len()), "{name}");
+        let mut found: Vec<Vec<[f64; 3]>> = mesh
+            .faces
+            .iter()
+            .map(|face| face.iter().map(|&vertex| mesh.positions[vertex as usize]).collect())
+            .collect();
+        assert_eq!(found.len(), faces.split('|').count(), "{name}");
+        let near = |a: &[f64; 3], b: &[f64; 3]| (0..3).all(|k| (a[k] - b[k]).abs() < 2e-4);
+        for wanted in faces.split('|') {
+            let wanted: Vec<[f64; 3]> = wanted
+                .split('/')
+                .map(|corner| {
+                    let numbers: Vec<f64> = corner.split(' ').map(|number| number.parse().unwrap()).collect();
+                    numbers.try_into().unwrap()
+                })
+                .collect();
+            let n = wanted.len();
+            let same = |face: &Vec<[f64; 3]>| {
+                face.len() == n && (0..n).any(|turn| (0..n).all(|k| near(&face[(k + turn) % n], &wanted[k])))
+            };
+            let at = found.iter().position(same);
+            found.swap_remove(at.unwrap_or_else(|| panic!("{name}: {wanted:?} is missing")));
+        }
+    }
+}
+
 #[test]
 fn what_is_not_a_blender_file_is_told() {
     for bytes in
@@ -55,9 +93,9 @@ fn what_is_not_a_blender_file_is_told() {
 /// Files cut short and bytes changed: an error or a mesh, never a panic.
 #[test]
 fn a_broken_file_never_panics() {
-    for version in ["4.5", "5.2"] {
+    for name in ["scene-4.5.blend", "scene-5.2.blend", "mirrors.blend"] {
         let mut plain = Vec::new();
-        let packed = data(&format!("scene-{version}.blend"));
+        let packed = data(name);
         unpack(&packed, &mut plain);
         assert!(Blend::open(plain.clone()).is_ok());
         let mut seed = 1u64;

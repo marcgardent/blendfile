@@ -20,6 +20,28 @@ impl Matrix {
         std::array::from_fn(|row| m[0][row] * x + m[1][row] * y + m[2][row] * z + m[3][row])
     }
 
+    /// What undoes it, if anything does.
+    pub(crate) fn inverse(&self) -> Option<Self> {
+        let [a, b, c, at] = self.0;
+        let cross = |u: [f64; 4], v: [f64; 4]| {
+            [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]]
+        };
+        let rows = [cross(b, c), cross(c, a), cross(a, b)];
+        let size: f64 = (0..3).map(|k| a[k] * rows[0][k]).sum();
+        if size == 0.0 || !size.is_finite() {
+            return None;
+        }
+        let mut columns = [[0.0; 4]; 4];
+        for (row, values) in rows.iter().enumerate() {
+            for column in 0..3 {
+                columns[column][row] = values[column] / size;
+                columns[3][row] -= values[column] / size * at[column];
+            }
+        }
+        columns[3][3] = 1.0;
+        Some(Self(columns))
+    }
+
     pub(crate) fn mirrors(&self) -> bool {
         let [a, b, c, _] = self.0;
         a[0] * (b[1] * c[2] - b[2] * c[1]) - a[1] * (b[0] * c[2] - b[2] * c[0]) + a[2] * (b[0] * c[1] - b[1] * c[0])

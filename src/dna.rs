@@ -134,6 +134,11 @@ impl<'a> View<'a> {
         Ok(Self { file, owner, structure, bytes })
     }
 
+    /// The name of the structure.
+    pub(crate) fn kind(&self) -> &'a str {
+        &self.structure.name
+    }
+
     pub(crate) fn has(&self, name: &str) -> bool {
         self.structure.fields.contains_key(name)
     }
@@ -161,7 +166,7 @@ impl<'a> View<'a> {
         if field.kind != "float" {
             return Err(Error::new(format!("the {name} of a {} is not a number", self.structure.name)));
         }
-        Ok(bytes.chunks_exact(4).map(|b| f32::from_le_bytes(b.try_into().unwrap()).into()).collect())
+        Ok(bytes.as_chunks::<4>().0.iter().map(|&b| f32::from_le_bytes(b).into()).collect())
     }
 
     fn reals<const N: usize>(&self, name: &str) -> Result<[f64; N]> {
@@ -258,13 +263,13 @@ impl<'a> View<'a> {
     pub(crate) fn floats(&self, address: u64, count: usize) -> Result<Vec<[f64; 3]>> {
         let bytes = self.numbers(address, count, 12)?;
         let one = |b: &[u8]| f64::from(f32::from_le_bytes([b[0], b[1], b[2], b[3]]));
-        Ok(bytes.chunks_exact(12).map(|b| [one(b), one(&b[4..]), one(&b[8..])]).collect())
+        Ok(bytes.as_chunks::<12>().0.iter().map(|b| [one(b), one(&b[4..]), one(&b[8..])]).collect())
     }
 
     /// `count` indices at an address.
     pub(crate) fn ints(&self, address: u64, count: usize) -> Result<Vec<u32>> {
         let bytes = self.numbers(address, count, 4)?;
-        Ok(bytes.chunks_exact(4).map(|b| u32::from_le_bytes(b.try_into().unwrap())).collect())
+        Ok(bytes.as_chunks::<4>().0.iter().map(|&b| u32::from_le_bytes(b)).collect())
     }
 
     /// The text at an address.

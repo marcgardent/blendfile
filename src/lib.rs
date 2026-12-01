@@ -7,8 +7,9 @@
 //! `CustomData`, and the attributes of 5.0 and later.
 //!
 //! Read: the mesh objects, each with its place in the scene (its transform and
-//! that of its parents). Not read: what Blender computes (modifiers, shape
-//! keys, constraints, animation, geometry nodes), and what other files hold
+//! that of its parents), and the Mirror modifiers it begins with. Not read: what
+//! Blender computes (other modifiers, and what comes after them, shape keys,
+//! constraints, animation, geometry nodes), and what other files hold
 //! (linked libraries). Curves, texts and the like are not meshes.
 //!
 //! The file may be anything: whatever it says is checked, and what does not
@@ -16,12 +17,14 @@
 
 mod dna;
 mod file;
+mod mirror;
 mod place;
 
 use std::collections::{HashMap, HashSet};
 
 use dna::View;
 use file::File;
+use mirror::Mirror;
 use place::Matrix;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -44,15 +47,17 @@ impl std::error::Error for Error {}
 pub type Result<T> = std::result::Result<T, Error>;
 
 /// A mesh object of the file.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Object {
     pub name: String,
     pub vertices: usize,
     pub faces: usize,
     /// The triangles its faces make.
     pub triangles: usize,
-    /// How many modifiers it has, none of which is applied.
+    /// How many of its modifiers, shown in the viewport, are not applied.
     pub modifiers: usize,
+    /// Those applied.
+    mirrors: Vec<Mirror>,
     /// The address of the object, and that of its mesh.
     at: u64,
     mesh: u64,
@@ -72,6 +77,10 @@ pub struct Blend {
 }
 
 const MESH_OBJECT: i64 = 1;
+/// The vertices, or faces, a mesh may have for a modifier to mirror it.
+const LARGEST_MIRRORED: usize = 8_000_000;
+/// The flag of a modifier shown in the viewport.
+const SHOWN: i64 = 1;
 /// The kinds of the layers of `CustomData` that held the mesh up to 3.x.
 const CD_MVERT: i64 = 0;
 const CD_MPOLY: i64 = 25;
@@ -96,19 +105,35 @@ impl Blend {
             };
             let name = object.view("id")?.text("name")?;
             let [vertices, faces, corners] = counts(&data)?;
+            let (mirrors, modifiers) = modifiers(&file, &object)?;
             objects.push(Object {
                 // Its first two letters say its kind.
                 name: name.get(2..).unwrap_or_default().to_string(),
                 vertices,
                 faces,
                 triangles: corners.saturating_sub(faces.saturating_mul(2)),
-                modifiers: list_length(&object, "modifiers")?,
+                modifiers,
+                mirrors,
                 at,
                 mesh,
             });
         }
         objects.sort_by(|a, b| a.name.cmp(&b.name));
-        Ok(Self { file, objects, linked })
+        let mut blend = Self { file, objects, linked };
+        // A mirrored mesh is counted as it is given. One that cannot be read is
+        // told when it is asked for.
+        for k in 0..blend.objects.len() {
+            if blend.objects[k].mirrors.is_empty() {
+                continue;
+            }
+            if let Ok(mesh) = blend.own_mesh(&blend.objects[k]) {
+                let object = &mut blend.objects[k];
+                let corners: usize = mesh.faces.iter().map(Vec::len).sum();
+                (object.vertices, object.faces) = (mesh.positions.len(), mesh.faces.len());
+                object.triangles = corners.saturating_sub(object.faces.saturating_mul(2));
+            }
+        }
+        Ok(blend)
     }
 
     /// The mesh objects, by name.
@@ -124,14 +149,36 @@ impl Blend {
     /// The mesh of one of the [`Self::objects`], in the axes of the scene (Z up).
     pub fn mesh(&self, object: &Object) -> Result<Mesh> {
         let place = self.place(object.at, &mut HashSet::new())?;
-        let data = self.file.id(object.mesh, "Mesh")?;
-        let mut mesh = read_mesh(&data)?;
+        let mut mesh = self.own_mesh(object)?;
         for position in &mut mesh.positions {
             *position = place.point(*position);
         }
         // A mirrored object shows its faces turned round.
         if place.mirrors() {
             mesh.faces.iter_mut().for_each(|face| face.reverse());
+        }
+        Ok(mesh)
+    }
+
+    /// The mesh of an object in its own axes, mirrored.
+    fn own_mesh(&self, object: &Object) -> Result<Mesh> {
+        let data = self.file.id(object.mesh, "Mesh")?;
+        let mut mesh = read_mesh(&data)?;
+        // A mirror doubles what it is given, for each axis: what is far too
+        // large, as a broken file may say, is not made.
+        for mirror in &object.mirrors {
+            if mesh.positions.len().max(mesh.faces.len()) > LARGEST_MIRRORED {
+                return Err(Error::new("a mesh too large to be mirrored"));
+            }
+            let mut to = None;
+            if mirror.about != 0 {
+                let own = self.place(object.at, &mut HashSet::new())?;
+                let about = self.place(mirror.about, &mut HashSet::new())?;
+                let flat = || Error::new("an object of no size cannot mirror, nor be mirrored");
+                let there = about.inverse().ok_or_else(flat)?.times(&own);
+                to = Some((there, there.inverse().ok_or_else(flat)?));
+            }
+            mirror.apply(&mut mesh, to);
         }
         Ok(mesh)
     }
@@ -198,18 +245,30 @@ fn counts(mesh: &View) -> Result<[usize; 3]> {
     Ok(counts)
 }
 
-/// How many elements a `ListBase` holds.
-fn list_length(of: &View, name: &str) -> Result<usize> {
-    let mut next = of.view(name)?.pointer("first")?;
+/// The modifiers of an object that are applied here, and how many of those
+/// shown in the viewport are not. They are applied in order: after one that
+/// is not, none is.
+fn modifiers(file: &File, object: &View) -> Result<(Vec<Mirror>, usize)> {
+    let (mut mirrors, mut left) = (Vec::new(), 0);
+    let mut next = object.view("modifiers")?.pointer("first")?;
     let mut seen = HashSet::new();
     while next != 0 && seen.insert(next) {
-        match of.follow_any(next) {
-            // Whatever it is, it begins with the address of the next.
-            Ok(element) => next = element.first_pointer()?,
-            Err(_) => break,
+        let Ok(element) = object.follow_any(next) else { break };
+        // Whatever it is, it begins with the address of the next.
+        next = element.first_pointer()?;
+        // A file may not say what it is: it is then not applied.
+        let head = element.view("modifier").ok();
+        if head.and_then(|head| head.int("mode").ok()).is_some_and(|mode| mode & SHOWN == 0) {
+            continue;
+        }
+        let mirror = if left == 0 && element.kind() == "MirrorModifierData" { Mirror::read(&element)? } else { None };
+        match mirror {
+            // The planes of an object of another file are not known.
+            Some(mirror) if mirror.about == 0 || file.id(mirror.about, "Object").is_ok() => mirrors.push(mirror),
+            _ => left += 1,
         }
     }
-    Ok(seen.len())
+    Ok((mirrors, left))
 }
 
 fn read_mesh(mesh: &View) -> Result<Mesh> {
