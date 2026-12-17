@@ -1,4 +1,5 @@
-//! Reads the meshes of a Blender file (`.blend`), without Blender.
+//! Reads the meshes of a Blender file (`.blend`), without Blender, and writes
+//! mesh objects to a new one ([`Writer`]).
 //!
 //! A Blender file says how its own structures are laid out (its "DNA"), so one
 //! reader takes the files of many versions: the fields are found by name. What
@@ -27,6 +28,22 @@
 //! }
 //! # Ok::<(), Box<dyn std::error::Error>>(())
 //! ```
+//!
+//! Written: mesh objects, each with its place, its faces shaded smooth or
+//! flat, its Sharp and creased edges, and Mirror and Subdivision Surface
+//! modifiers, in a file of Blender 4.5's layout that Blender reads from 4.0
+//! on. The file has no scene: the objects are taken from it by File › Append
+//! or `bpy.data.libraries.load`.
+//!
+//! ```no_run
+//! let blend = blendfile::Blend::open(std::fs::read("scene.blend")?)?;
+//! let mut file = blendfile::Writer::new();
+//! for object in blend.objects() {
+//!     file.object(&object.name, blend.mesh(object)?).smooth(true);
+//! }
+//! std::fs::write("copy.blend", file.to_bytes()?)?;
+//! # Ok::<(), Box<dyn std::error::Error>>(())
+//! ```
 
 #![forbid(unsafe_code)]
 
@@ -35,6 +52,7 @@ mod file;
 mod mirror;
 mod place;
 mod stack;
+mod write;
 
 use std::collections::{HashMap, HashSet};
 
@@ -63,6 +81,7 @@ impl std::error::Error for Error {}
 pub type Result<T> = std::result::Result<T, Error>;
 
 pub use stack::Modifier;
+pub use write::{NewObject, Writer};
 
 /// A mesh object as Blender keeps it, nothing applied.
 #[derive(Debug, Clone, PartialEq)]

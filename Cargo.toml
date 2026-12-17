@@ -1,18 +1,19 @@
 [package]
 name = "blendfile"
-description = "Reads Blender files (.blend) without Blender: the mesh objects, where they stand, and their modifiers"
-# Published on its own, with its own version: not the workspace's.
+description = "Reads and writes Blender files (.blend) without Blender: the mesh objects, where they stand, and their modifiers"
+# Versioned on its own, by the tags blendfile-v<version>: not the workspace's.
 version = "0.1.0"
+# Not on crates.io: taken from the repository by its git URL (README).
+publish = false
 edition.workspace = true
 rust-version.workspace = true
 license = "MIT OR Apache-2.0"
 authors = ["Marc Gardent"]
 repository = "https://github.com/marcgardent/openclare"
 homepage = "https://github.com/marcgardent/openclare/tree/main/crates/blendfile"
-documentation = "https://docs.rs/blendfile"
 readme = "README.md"
 keywords = ["blender", "blend", "mesh", "3d", "parser"]
-categories = ["parser-implementations", "graphics", "game-development", "wasm"]
+categories = ["parser-implementations", "encoding", "graphics", "game-development", "wasm"]
 # The Blender scripts that made the test files stay in the repository.
 exclude = ["tests/*.py"]
 
