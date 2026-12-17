@@ -1,10 +1,20 @@
 [package]
-name = "openclare-blend"
-description = "Reads the meshes of a Blender file, without Blender"
-version.workspace = true
+name = "blendfile"
+description = "Reads Blender files (.blend) without Blender: the mesh objects, where they stand, and their modifiers"
+# Published on its own, with its own version: not the workspace's.
+version = "0.1.0"
 edition.workspace = true
 rust-version.workspace = true
-license.workspace = true
+license = "MIT OR Apache-2.0"
+authors = ["Marc Gardent"]
+repository = "https://github.com/marcgardent/openclare"
+homepage = "https://github.com/marcgardent/openclare/tree/main/crates/blendfile"
+documentation = "https://docs.rs/blendfile"
+readme = "README.md"
+keywords = ["blender", "blend", "mesh", "3d", "parser"]
+categories = ["parser-implementations", "graphics", "game-development", "wasm"]
+# The Blender scripts that made the test files stay in the repository.
+exclude = ["tests/*.py"]
 
 [dependencies]
 # The two ways a Blender file is compressed: gzip up to 2.93, Zstandard since

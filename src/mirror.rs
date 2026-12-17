@@ -11,9 +11,9 @@ const BISECT: i64 = 1 << 8 | 1 << 9 | 1 << 10;
 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Mirror {
-    axes: [bool; 3],
+    pub(crate) axes: [bool; 3],
     /// Under which distance a vertex is merged with its image.
-    merge: Option<f64>,
+    pub(crate) merge: Option<f64>,
     /// The object whose planes mirror, or 0 for the one that has the modifier.
     pub(crate) about: u64,
 }

@@ -1,9 +1,9 @@
-//! What a Blender file holds: `cargo run -p openclare-blend --example list -- file.blend…`
+//! What a Blender file holds: `cargo run -p blendfile --example list -- file.blend…`
 
 fn main() {
     for path in std::env::args().skip(1) {
         let read = std::fs::read(&path).map_err(|e| e.to_string());
-        match read.and_then(|bytes| openclare_blend::Blend::open(bytes).map_err(|e| e.to_string())) {
+        match read.and_then(|bytes| blendfile::Blend::open(bytes).map_err(|e| e.to_string())) {
             Err(error) => println!("{path}\t! {error}"),
             Ok(blend) => {
                 for object in blend.objects() {

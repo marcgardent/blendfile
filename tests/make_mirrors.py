@@ -1,7 +1,7 @@
 """The scene of the tests of the Mirror modifier, saved in tests/data by the
 Blender that runs this:
 
-    blender -b --factory-startup --python crates/openclare-blend/tests/make_mirrors.py
+    blender -b --factory-startup --python crates/blendfile/tests/make_mirrors.py
 
 What the test expects is what Blender makes of the modifiers, written beside.
 """

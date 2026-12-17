@@ -7,18 +7,34 @@
 //! `CustomData`, and the attributes of 5.0 and later.
 //!
 //! Read: the mesh objects, each with its place in the scene (its transform and
-//! that of its parents), and the Mirror modifiers it begins with. Not read: what
+//! that of its parents), and the Mirror modifiers it begins with. Or, for a
+//! host that has modifiers of its own, each object as Blender keeps it
+//! ([`Blend::source`]): its mesh as modelled, its place, and its modifiers
+//! shown in the viewport, unapplied (Mirror and Subdivision Surface with
+//! their settings, the others by name). Not read: what
 //! Blender computes (other modifiers, and what comes after them, shape keys,
 //! constraints, animation, geometry nodes), and what other files hold
 //! (linked libraries). Curves, texts and the like are not meshes.
 //!
 //! The file may be anything: whatever it says is checked, and what does not
 //! hold together is an error, never a panic.
+//!
+//! ```no_run
+//! let blend = blendfile::Blend::open(std::fs::read("scene.blend")?)?;
+//! for object in blend.objects() {
+//!     let mesh = blend.mesh(object)?;
+//!     println!("{}: {} vertices, {} faces", object.name, mesh.positions.len(), mesh.faces.len());
+//! }
+//! # Ok::<(), Box<dyn std::error::Error>>(())
+//! ```
+
+#![forbid(unsafe_code)]
 
 mod dna;
 mod file;
 mod mirror;
 mod place;
+mod stack;
 
 use std::collections::{HashMap, HashSet};
 
@@ -46,6 +62,20 @@ impl std::error::Error for Error {}
 
 pub type Result<T> = std::result::Result<T, Error>;
 
+pub use stack::Modifier;
+
+/// A mesh object as Blender keeps it, nothing applied.
+#[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
+pub struct Source {
+    /// Where it stands in the scene, under its parents: four columns.
+    pub matrix_world: [[f64; 4]; 4],
+    /// Its mesh in its own axes, as modelled.
+    pub mesh: Mesh,
+    /// Its modifiers shown in the viewport, in order.
+    pub modifiers: Vec<Modifier>,
+}
+
 /// A mesh object of the file.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Object {
@@ -65,11 +95,13 @@ pub struct Object {
 
 /// A mesh, where it stands in the scene.
 #[derive(Debug, Clone, Default, PartialEq)]
+#[non_exhaustive]
 pub struct Mesh {
     pub positions: Vec<[f64; 3]>,
     pub faces: Vec<Vec<u32>>,
 }
 
+/// A Blender file, read.
 pub struct Blend {
     file: File,
     objects: Vec<Object>,
@@ -80,7 +112,7 @@ const MESH_OBJECT: i64 = 1;
 /// The vertices, or faces, a mesh may have for a modifier to mirror it.
 const LARGEST_MIRRORED: usize = 8_000_000;
 /// The flag of a modifier shown in the viewport.
-const SHOWN: i64 = 1;
+pub(crate) const SHOWN: i64 = 1;
 /// The kinds of the layers of `CustomData` that held the mesh up to 3.x.
 const CD_MVERT: i64 = 0;
 const CD_MPOLY: i64 = 25;
@@ -158,6 +190,15 @@ impl Blend {
             mesh.faces.iter_mut().for_each(|face| face.reverse());
         }
         Ok(mesh)
+    }
+
+    /// One of the [`Self::objects`] as Blender keeps it: its own mesh, its
+    /// place, its modifiers, none applied.
+    pub fn source(&self, object: &Object) -> Result<Source> {
+        let mesh = read_mesh(&self.file.id(object.mesh, "Mesh")?)?;
+        let place = self.place(object.at, &mut HashSet::new())?;
+        let modifiers = stack::read(&self.file.id(object.at, "Object")?)?;
+        Ok(Source { matrix_world: place.0, mesh, modifiers })
     }
 
     /// The mesh of an object in its own axes, mirrored.
