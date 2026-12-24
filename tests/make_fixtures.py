@@ -1,6 +1,6 @@
 """The scene of the tests, saved in tests/data by the Blender that runs this:
 
-    blender -b --factory-startup --python crates/blendfile/tests/make_fixtures.py
+    blender -b --factory-startup --python tests/make_fixtures.py
 
 Run with a 4.5 and with a 5.x: their files are not made alike. The positions
 the test expects are computed by Blender, and written beside.

@@ -13,15 +13,14 @@ for object in blend.objects() {
 
 ## Use
 
-It is not on crates.io: take it from this repository, at a tag `blendfile-v<version>`.
+It is not on crates.io: take it from this repository, at a tag `v<version>`.
 
 ```toml
 [dependencies]
-blendfile = { git = "https://github.com/marcgardent/openclare", tag = "blendfile-v0.1.0" }
+blendfile = { git = "https://github.com/marcgardent/blendfile", tag = "v0.1.0" }
 ```
 
-Cargo fetches the repository and builds this crate alone. `rev = "<commit>"` in place
-of `tag` pins a commit. `cargo doc -p blendfile --open` shows its documentation.
+`rev = "<commit>"` in place of `tag` pins a commit. `cargo doc --open` shows its documentation.
 
 ## What it reads
 
@@ -78,4 +77,4 @@ compare with what Blender says of them.
 ## Licence
 
 MIT OR Apache-2.0, at your choice: [LICENSE-MIT](LICENSE-MIT),
-[LICENSE-APACHE](LICENSE-APACHE). The rest of openclare is under the GPL-3.0-or-later.
+[LICENSE-APACHE](LICENSE-APACHE).

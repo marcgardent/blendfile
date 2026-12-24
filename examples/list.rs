@@ -1,4 +1,4 @@
-//! What a Blender file holds: `cargo run -p blendfile --example list -- file.blend…`
+//! What a Blender file holds: `cargo run --example list -- file.blend…`
 
 fn main() {
     for path in std::env::args().skip(1) {

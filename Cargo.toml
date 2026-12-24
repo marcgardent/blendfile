@@ -1,16 +1,15 @@
 [package]
 name = "blendfile"
 description = "Reads and writes Blender files (.blend) without Blender: the mesh objects, where they stand, and their modifiers"
-# Versioned on its own, by the tags blendfile-v<version>: not the workspace's.
+# Versioned by the tags v<version>.
 version = "0.1.0"
 # Not on crates.io: taken from the repository by its git URL (README).
 publish = false
-edition.workspace = true
-rust-version.workspace = true
+edition = "2024"
+rust-version = "1.88"
 license = "MIT OR Apache-2.0"
 authors = ["Marc Gardent"]
-repository = "https://github.com/marcgardent/openclare"
-homepage = "https://github.com/marcgardent/openclare/tree/main/crates/blendfile"
+repository = "https://github.com/marcgardent/blendfile"
 readme = "README.md"
 keywords = ["blender", "blend", "mesh", "3d", "parser"]
 categories = ["parser-implementations", "encoding", "graphics", "game-development", "wasm"]

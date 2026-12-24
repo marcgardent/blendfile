@@ -1,7 +1,7 @@
 """Checks, in Blender, the file `examples/write.rs` makes:
 
-    cargo run -p blendfile --example write -- /tmp/written.blend
-    blender -b --factory-startup /tmp/written.blend --python crates/blendfile/tests/check_written.py
+    cargo run --example write -- /tmp/written.blend
+    blender -b --factory-startup /tmp/written.blend --python tests/check_written.py
 
 Prints "written: ok" and quits with 0, or tells what is wrong and quits with 1.
 Run with every Blender the files are meant for (4.5, 5.x).

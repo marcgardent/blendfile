@@ -1,7 +1,7 @@
 """The scene of the test of the modifiers read as they are (Blend::source),
 saved in tests/data by the Blender that runs this:
 
-    blender -b --factory-startup --python crates/blendfile/tests/make_modifiers.py
+    blender -b --factory-startup --python tests/make_modifiers.py
 """
 
 from pathlib import Path

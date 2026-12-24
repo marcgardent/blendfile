@@ -1,8 +1,8 @@
 //! Writes Blender files:
 //!
-//! - `cargo run -p blendfile --example write -- out.blend`: the objects that
+//! - `cargo run --example write -- out.blend`: the objects that
 //!   `tests/check_written.py` checks in Blender;
-//! - `cargo run -p blendfile --example write -- in.blend out.blend`: the mesh
+//! - `cargo run --example write -- in.blend out.blend`: the mesh
 //!   objects of a file, each as Blender keeps it (its own mesh, its place, its
 //!   Mirror and Subdivision Surface modifiers), copied to a new file.
 
