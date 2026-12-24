@@ -1,8 +1,8 @@
 [package]
 name = "blendfile"
-description = "Reads and writes Blender files (.blend) without Blender: the mesh objects, where they stand, and their modifiers"
+description = "Reads and writes Blender files (.blend) without Blender: mesh objects, where they stand, their modifiers, and texts"
 # Versioned by the tags v<version>.
-version = "0.1.0"
+version = "0.2.0"
 # Not on crates.io: taken from the repository by its git URL (README).
 publish = false
 edition = "2024"

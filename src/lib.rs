@@ -1,5 +1,5 @@
-//! Reads the meshes of a Blender file (`.blend`), without Blender, and writes
-//! mesh objects to a new one ([`Writer`]).
+//! Reads the meshes and texts of a Blender file (`.blend`), without Blender,
+//! and writes mesh objects and texts to a new one ([`Writer`]).
 //!
 //! A Blender file says how its own structures are laid out (its "DNA"), so one
 //! reader takes the files of many versions: the fields are found by name. What
@@ -15,7 +15,11 @@
 //! their settings, the others by name). Not read: what
 //! Blender computes (other modifiers, and what comes after them, shape keys,
 //! constraints, animation, geometry nodes), and what other files hold
-//! (linked libraries). Curves, texts and the like are not meshes.
+//! (linked libraries). Curves and the like are not meshes.
+//!
+//! Read too: the texts of the Text Editor ([`Blend::texts`]), each with its
+//! name, the outside file it is linked to, if any, and its content
+//! ([`Blend::content`]).
 //!
 //! The file may be anything: whatever it says is checked, and what does not
 //! hold together is an error, never a panic.
@@ -29,9 +33,9 @@
 //! # Ok::<(), Box<dyn std::error::Error>>(())
 //! ```
 //!
-//! Written: mesh objects, each with its place, its faces shaded smooth or
-//! flat, its Sharp and creased edges, and Mirror and Subdivision Surface
-//! modifiers, in a file of Blender 4.5's layout that Blender reads from 4.0
+//! Written: texts, by name and content, and mesh objects, each with its place,
+//! its faces shaded smooth or flat, its Sharp and creased edges, and Mirror and
+//! Subdivision Surface modifiers, in a file of Blender 4.5's layout that Blender reads from 4.0
 //! on. The file has no scene: the objects are taken from it by File › Append
 //! or `bpy.data.libraries.load`.
 //!
@@ -52,6 +56,7 @@ mod file;
 mod mirror;
 mod place;
 mod stack;
+mod text;
 mod write;
 
 use std::collections::{HashMap, HashSet};
@@ -81,7 +86,8 @@ impl std::error::Error for Error {}
 pub type Result<T> = std::result::Result<T, Error>;
 
 pub use stack::Modifier;
-pub use write::{NewObject, Writer};
+pub use text::Text;
+pub use write::{NewObject, NewText, Writer};
 
 /// A mesh object as Blender keeps it, nothing applied.
 #[derive(Debug, Clone, PartialEq)]
@@ -124,6 +130,7 @@ pub struct Mesh {
 pub struct Blend {
     file: File,
     objects: Vec<Object>,
+    texts: Vec<Text>,
     linked: usize,
 }
 
@@ -170,7 +177,8 @@ impl Blend {
             });
         }
         objects.sort_by(|a, b| a.name.cmp(&b.name));
-        let mut blend = Self { file, objects, linked };
+        let texts = text::list(&file);
+        let mut blend = Self { file, objects, texts, linked };
         // A mirrored mesh is counted as it is given. One that cannot be read is
         // told when it is asked for.
         for k in 0..blend.objects.len() {
@@ -190,6 +198,20 @@ impl Blend {
     /// The mesh objects, by name.
     pub fn objects(&self) -> &[Object] {
         &self.objects
+    }
+
+    /// The texts, by name: those of the file itself, not of the libraries it
+    /// links.
+    pub fn texts(&self) -> &[Text] {
+        &self.texts
+    }
+
+    /// The content of one of the [`Self::texts`], its lines joined by `\n`; a
+    /// text that ends with a newline ends with an empty line. `None` when the
+    /// file does not keep it, only the path of the outside file that has it.
+    /// Bytes that are not UTF-8 become U+FFFD.
+    pub fn content(&self, text: &Text) -> Result<Option<String>> {
+        text::content(&self.file, text)
     }
 
     /// How many mesh objects are left out, their mesh being in another file.

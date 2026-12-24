@@ -134,6 +134,20 @@ const STRUCTURES: &[(&str, &[&str])] = &[
             "char _pad3[7]",
         ],
     ),
+    ("TextLine", &["TextLine *next", "TextLine *prev", "char *line", "char *format", "int len", "char _pad0[4]"]),
+    (
+        "Text",
+        &[
+            "ID id",
+            "char _pad1[4]",
+            "char *name",
+            "int flags",
+            "char _pad0[4]",
+            "ListBase lines",
+            "TextLine *curl",
+            "TextLine *sell",
+        ],
+    ),
     ("FileGlobal", &["char subvstr[4]", "short subversion", "short minversion", "short minsubversion", "short _pad4"]),
 ];
 
