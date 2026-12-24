@@ -199,7 +199,7 @@ impl Blend {
 
     /// The mesh of one of the [`Self::objects`], in the axes of the scene (Z up).
     pub fn mesh(&self, object: &Object) -> Result<Mesh> {
-        let place = self.place(object.at, &mut HashSet::new())?;
+        let place = self.place(object.at)?;
         let mut mesh = self.own_mesh(object)?;
         for position in &mut mesh.positions {
             *position = place.point(*position);
@@ -215,7 +215,7 @@ impl Blend {
     /// place, its modifiers, none applied.
     pub fn source(&self, object: &Object) -> Result<Source> {
         let mesh = read_mesh(&self.file.id(object.mesh, "Mesh")?)?;
-        let place = self.place(object.at, &mut HashSet::new())?;
+        let place = self.place(object.at)?;
         let modifiers = stack::read(&self.file.id(object.at, "Object")?)?;
         Ok(Source { matrix_world: place.0, mesh, modifiers })
     }
@@ -232,8 +232,8 @@ impl Blend {
             }
             let mut to = None;
             if mirror.about != 0 {
-                let own = self.place(object.at, &mut HashSet::new())?;
-                let about = self.place(mirror.about, &mut HashSet::new())?;
+                let own = self.place(object.at)?;
+                let about = self.place(mirror.about)?;
                 let flat = || Error::new("an object of no size cannot mirror, nor be mirrored");
                 let there = about.inverse().ok_or_else(flat)?.times(&own);
                 to = Some((there, there.inverse().ok_or_else(flat)?));
@@ -244,15 +244,28 @@ impl Blend {
     }
 
     /// Where an object stands in the scene, under its parents.
-    fn place(&self, at: u64, seen: &mut HashSet<u64>) -> Result<Matrix> {
-        let object = self.file.id(at, "Object")?;
-        let own = place::own(&object)?;
-        let parent = object.pointer("parent")?;
-        // A parent of another file is not known; a ring of parents has no end.
-        if parent == 0 || !seen.insert(at) || self.file.id(parent, "Object").is_err() {
-            return Ok(own);
+    fn place(&self, at: u64) -> Result<Matrix> {
+        let mut object = self.file.id(at, "Object")?;
+        let (mut at, mut seen) = (at, HashSet::new());
+        // Under each parent, up to the last: the place it gives, then its
+        // child's own.
+        let mut under = Vec::new();
+        let mut place = loop {
+            let own = place::own(&object)?;
+            let parent = object.pointer("parent")?;
+            // A parent of another file is not known; a ring of parents has no
+            // end.
+            if parent == 0 || !seen.insert(at) {
+                break own;
+            }
+            let Ok(next) = self.file.id(parent, "Object") else { break own };
+            under.push((Matrix(object.matrix("parentinv")?), own));
+            (object, at) = (next, parent);
+        };
+        for (from_parent, own) in under.iter().rev() {
+            place = place.times(from_parent).times(own);
         }
-        Ok(self.place(parent, seen)?.times(&Matrix(object.matrix("parentinv")?)).times(&own))
+        Ok(place)
     }
 }
 

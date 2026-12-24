@@ -149,3 +149,42 @@ fn decompressed(bytes: Vec<u8>) -> Result<Vec<u8>> {
     }
     Ok(out)
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::{Blend, Mesh, Writer};
+
+    /// Each object the child of the next, and a stack that calls as many as
+    /// there are objects would not fit in.
+    #[test]
+    fn a_long_chain_of_parents_is_followed_to_its_end() {
+        let count = 2_000;
+        let mut writer = Writer::new();
+        for k in 0..count {
+            writer.object(&k.to_string(), Mesh::default());
+        }
+        let mut blend = Blend::open(writer.to_bytes().unwrap()).unwrap();
+        let file = &mut blend.file;
+        let objects = file.blocks_of(b"OB\0\0");
+        let from: Vec<usize> = objects.iter().map(|at| file.blocks[file.ids[at]].from).collect();
+        // Where in an object its parent is kept: what is written there is read
+        // back as its parent.
+        let kept_at = (0..).step_by(8).find(|&k| {
+            let place = from[0] + k..from[0] + k + 8;
+            let before = file.bytes[place.clone()].to_vec();
+            file.bytes[place.clone()].copy_from_slice(&objects[1].to_le_bytes());
+            let found = file.id(objects[0], "Object").unwrap().pointer("parent").unwrap() == objects[1];
+            file.bytes[place].copy_from_slice(&before);
+            found
+        });
+        for (from, parent) in from.iter().map(|from| from + kept_at.unwrap()).zip(&objects[1..]) {
+            file.bytes[from..from + 8].copy_from_slice(&parent.to_le_bytes());
+        }
+        let first = blend.objects().iter().find(|object| object.at == objects[0]).unwrap();
+        std::thread::scope(|scope| {
+            let small = std::thread::Builder::new().stack_size(1 << 17);
+            let read = small.spawn_scoped(scope, || blend.source(first)).unwrap();
+            assert!(read.join().unwrap().is_ok());
+        });
+    }
+}
