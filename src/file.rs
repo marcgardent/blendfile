@@ -112,6 +112,11 @@ impl File {
         Ok((&self.bytes[block.from..block.to], block.structure))
     }
 
+    /// The bytes of the file, once decompressed.
+    pub(crate) fn size(&self) -> usize {
+        self.bytes.len()
+    }
+
     pub(crate) fn dna(&self) -> &Dna {
         &self.dna
     }

@@ -1,18 +1,21 @@
-//! Writes mesh objects to a new Blender file.
+//! Writes mesh objects and texts to a new Blender file.
 //!
 //! The file is of Blender 4.5's layout, which Blender reads from 4.0 on
-//! (checked with 4.5, 5.2 and 5.3). It holds the objects and their meshes,
-//! and no scene: Blender opens it on an empty scene, and the objects are
+//! (checked with 4.5, 5.2 and 5.3). It holds the texts, the objects and their
+//! meshes, and no scene: Blender opens it on an empty scene, and the objects are
 //! taken from it by File › Append or `bpy.data.libraries.load`, as from the
 //! files `bpy.data.libraries.write` makes.
 
 mod layout;
+mod text;
 
 use std::collections::{HashMap, HashSet};
 
 use layout::{Blocks, Layout, Record, cut};
 
 use crate::{Error, Mesh, Modifier, Result};
+
+pub use text::NewText;
 
 /// The layout written: 4.5, subversion 92, the last of 4.5 LTS.
 const VERSION: &[u8; 3] = b"405";
@@ -51,7 +54,7 @@ const LARGEST_BLOCK: usize = i32::MAX as usize;
 /// How far a matrix may be from a rotation and a scale.
 const SHEAR_TOLERANCE: f64 = 1e-5;
 
-/// A new Blender file of mesh objects.
+/// A new Blender file of mesh objects and texts.
 ///
 /// ```
 /// use blendfile::{Mesh, Modifier, Writer};
@@ -70,6 +73,7 @@ const SHEAR_TOLERANCE: f64 = 1e-5;
 #[derive(Debug, Clone, Default)]
 pub struct Writer {
     objects: Vec<NewObject>,
+    texts: Vec<NewText>,
 }
 
 /// A mesh object to be written, and how.
@@ -96,14 +100,7 @@ impl Writer {
     /// name is cut to Blender's 63 bytes; one already taken gets a number, as
     /// in Blender ("Retopo.001").
     pub fn object(&mut self, name: &str, mesh: Mesh) -> &mut NewObject {
-        let taken: HashSet<&str> = self.objects.iter().map(|object| object.name.as_str()).collect();
-        let mut unique = cut(name, NAME_ROOM).to_string();
-        let mut k = 0;
-        while taken.contains(unique.as_str()) {
-            k += 1;
-            let number = format!(".{k:03}");
-            unique = format!("{}{number}", cut(name, NAME_ROOM - number.len()));
-        }
+        let unique = unique(name, self.objects.iter().map(|object| object.name.as_str()));
         self.objects.push(NewObject {
             name: unique,
             mesh,
@@ -121,10 +118,33 @@ impl Writer {
         &self.objects
     }
 
+    /// Adds a text, of the Text Editor, kept in the file. Its content is read
+    /// back as it is given, its lines separated by `\n`. Its name is cut and
+    /// made unique among the texts as that of an [object](Self::object).
+    ///
+    /// ```
+    /// let mut file = blendfile::Writer::new();
+    /// file.text("notes.md", "# Retopo\nHello\n");
+    /// let blend = blendfile::Blend::open(file.to_bytes()?)?;
+    /// assert_eq!(blend.content(&blend.texts()[0])?.as_deref(), Some("# Retopo\nHello\n"));
+    /// # Ok::<(), blendfile::Error>(())
+    /// ```
+    pub fn text(&mut self, name: &str, content: impl Into<String>) -> &mut NewText {
+        let unique = unique(name, self.texts.iter().map(|text| text.name()));
+        self.texts.push(NewText::new(unique, content.into()));
+        self.texts.last_mut().expect("just added")
+    }
+
+    /// The texts added, in order.
+    pub fn texts(&self) -> &[NewText] {
+        &self.texts
+    }
+
     /// The file. What cannot be written in it is an error: a face with a
     /// vertex the mesh has not, or of less than three corners, or that meets
     /// a vertex twice; a sharp or creased edge that no face has; a number
-    /// that is not finite; a matrix with shear; a modifier [`Modifier::Other`].
+    /// that is not finite; a matrix with shear; a modifier [`Modifier::Other`];
+    /// a text with a zero byte in its name or content.
     pub fn to_bytes(&self) -> Result<Vec<u8>> {
         let layout = Layout::new();
         let mut blocks = Blocks::new(&layout);
@@ -133,6 +153,9 @@ impl Writer {
         global.short("minversion", MIN_VERSION).short("minsubversion", MIN_SUBVERSION);
         let at = blocks.address();
         blocks.record(b"GLOB", at, global);
+        for text in &self.texts {
+            text.write(&layout, &mut blocks)?;
+        }
         for object in &self.objects {
             object.write(&layout, &mut blocks)?;
         }
@@ -315,6 +338,19 @@ impl NewObject {
         }
         Ok(())
     }
+}
+
+/// A name cut to Blender's room, numbered if it is taken ("Retopo.001").
+fn unique<'a>(name: &str, taken: impl Iterator<Item = &'a str>) -> String {
+    let taken: HashSet<&str> = taken.collect();
+    let mut unique = cut(name, NAME_ROOM).to_string();
+    let mut k = 0;
+    while taken.contains(unique.as_str()) {
+        k += 1;
+        let number = format!(".{k:03}");
+        unique = format!("{}{number}", cut(name, NAME_ROOM - number.len()));
+    }
+    unique
 }
 
 fn same_kind(a: &Modifier, b: &Modifier) -> bool {

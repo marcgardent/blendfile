@@ -95,10 +95,43 @@ if not near(mirrored.matrix_world.col[0], (-1, 0, 0, 0)) or mirrored.matrix_worl
 empty = bpy.data.objects["empty"].data
 expect("empty counts", (len(empty.vertices), len(empty.polygons)), (0, 0))
 
+TEXTS = {
+    "empty": "",
+    "lines": "a\nb\n",
+    "blank lines": "\n\nx\n\n",
+    "é 漢": "é ü 漢 🎉\n\tindented",
+    "windows": "a\r\nb",
+    "long": "x" * 100_000 + "\nend",
+}
+
+
+def texts():
+    return {text.name: text.as_string() for text in bpy.data.texts}
+
+
+expect("texts", texts(), TEXTS)
+for text in bpy.data.texts:
+    expect(f"{text.name} text", (text.filepath, text.is_in_memory, text.use_fake_user), ("", True, True))
+# Appended to another file, as File › Append does.
+path = bpy.data.filepath
+bpy.ops.wm.read_factory_settings(use_empty=True)
+with bpy.data.libraries.load(path) as (data_from, data_to):
+    data_to.texts = data_from.texts
+expect("appended texts", texts(), TEXTS)
+# Edited as in the Text Editor.
+text = bpy.data.texts["lines"]
+text.cursor_set(0)
+text.write("first\n")
+expect("edited text", text.as_string(), "first\n" + TEXTS["lines"])
+bpy.ops.wm.open_mainfile(filepath=path)
+for ob in bpy.data.objects:
+    bpy.context.scene.collection.objects.link(ob)
+
 # Saved again by Blender, it reads the same.
 bpy.ops.wm.save_as_mainfile(filepath=bpy.app.tempdir + "resaved.blend")
 bpy.ops.wm.open_mainfile(filepath=bpy.app.tempdir + "resaved.blend")
 expect("resaved objects", len(bpy.data.objects), 4)
+expect("resaved texts", texts(), TEXTS)
 
 print(f"Blender {bpy.app.version_string}")
 if failures:

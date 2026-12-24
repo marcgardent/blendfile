@@ -274,12 +274,21 @@ impl<'a> View<'a> {
 
     /// The text at an address.
     pub(crate) fn text_at(&self, address: u64) -> Result<String> {
-        Ok(text(self.file.data(self.owner, address)?.0))
+        Ok(text(self.bytes_at(address)?))
+    }
+
+    /// The bytes of the text at an address, without its zero.
+    pub(crate) fn bytes_at(&self, address: u64) -> Result<&'a [u8]> {
+        Ok(until_zero(self.file.data(self.owner, address)?.0))
     }
 }
 
 /// A text, up to its zero.
 fn text(bytes: &[u8]) -> String {
+    String::from_utf8_lossy(until_zero(bytes)).into_owned()
+}
+
+fn until_zero(bytes: &[u8]) -> &[u8] {
     let length = bytes.iter().position(|&byte| byte == 0).unwrap_or(bytes.len());
-    String::from_utf8_lossy(&bytes[..length]).into_owned()
+    &bytes[..length]
 }

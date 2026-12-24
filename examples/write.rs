@@ -1,10 +1,10 @@
 //! Writes Blender files:
 //!
 //! - `cargo run --example write -- out.blend`: the objects that
-//!   `tests/check_written.py` checks in Blender;
+//!   and texts that `tests/check_written.py` checks in Blender;
 //! - `cargo run --example write -- in.blend out.blend`: the mesh
 //!   objects of a file, each as Blender keeps it (its own mesh, its place, its
-//!   Mirror and Subdivision Surface modifiers), copied to a new file.
+//!   Mirror and Subdivision Surface modifiers) and its texts, copied to a new file.
 
 use blendfile::{Blend, Mesh, Modifier, Writer};
 
@@ -25,6 +25,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     if !matches!(modifier, Modifier::Other { .. }) {
                         new.modifier(modifier);
                     }
+                }
+            }
+            for text in blend.texts() {
+                if let Some(content) = blend.content(text)? {
+                    file.text(&text.name, content);
                 }
             }
             out
@@ -53,6 +58,15 @@ fn cube() -> Mesh {
     mesh
 }
 
+/// The texts `tests/check_written.py` expects, and a long one.
+const TEXTS: [(&str, &str); 5] = [
+    ("empty", ""),
+    ("lines", "a\nb\n"),
+    ("blank lines", "\n\nx\n\n"),
+    ("é 漢", "é ü 漢 🎉\n\tindented"),
+    ("windows", "a\r\nb"),
+];
+
 /// What `tests/check_written.py` expects.
 fn checked(file: &mut Writer) {
     file.object("plain", cube());
@@ -71,4 +85,8 @@ fn checked(file: &mut Writer) {
         [0.0, 0.0, 0.0, 1.0],
     ]);
     file.object("empty", Mesh::default());
+    for (name, content) in TEXTS {
+        file.text(name, content);
+    }
+    file.text("long", "x".repeat(100_000) + "\nend");
 }
